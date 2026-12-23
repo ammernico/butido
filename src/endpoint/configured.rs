@@ -55,9 +55,6 @@ pub struct Endpoint {
     #[getset(get = "pub")]
     network_mode: Option<String>,
 
-    #[getset(get = "pub")]
-    uri: String,
-
     #[builder(default)]
     running_jobs: std::sync::atomic::AtomicUsize,
 }
@@ -127,7 +124,6 @@ impl Endpoint {
                         .with_context(|| anyhow!("Connecting to {}", ep.uri()))?;
                 Ok(Endpoint::builder()
                     .name(ep_name.clone())
-                    .uri(ep.uri().clone())
                     .docker(docker)
                     .num_max_jobs(ep.maxjobs())
                     .network_mode(ep.network_mode().clone())
@@ -140,7 +136,6 @@ impl Endpoint {
                         .with_context(|| anyhow!("Connecting to socket {}", ep.uri()))?;
                 Ok(Endpoint::builder()
                     .name(ep_name.clone())
-                    .uri(ep.uri().clone())
                     .num_max_jobs(ep.maxjobs())
                     .network_mode(ep.network_mode().clone())
                     .docker(docker)
@@ -612,6 +607,215 @@ impl<'a> Container<'a> {
                 "Exec instance started detached when attached was expected"
             )),
         }
+    }
+
+    /// Start the container (if not already running) and attach an interactive session to it
+    /// through the Docker API. If the container was started by this call, it is stopped again
+    /// when the session ends.
+    pub async fn attach(&self, cmd: Option<Vec<String>>) -> Result<()> {
+        let info = self.inspect().await.context("Inspecting container")?;
+        let was_running = info
+            .state
+            .as_ref()
+            .and_then(|s| s.running)
+            .unwrap_or(false);
+
+        if !was_running {
+            debug!("Container {} is not running, starting it...", self.id);
+            self.start().await.context("Starting container")?;
+        }
+
+        let attach_result = self.attach_interactive_exec(cmd).await;
+
+        if !was_running {
+            debug!(
+                "Stopping container {} that was started for attach",
+                self.id
+            );
+            if let Err(e) = self.stop(Some(std::time::Duration::from_secs(1))).await {
+                debug!("Failed to stop container {}: {e}", self.id);
+            }
+        }
+
+        attach_result
+    }
+
+    async fn attach_interactive_exec(&self, cmd: Option<Vec<String>>) -> Result<()> {
+        use std::io::IsTerminal;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let cmd = cmd.unwrap_or_else(|| vec!["/bin/bash".to_string()]);
+        let is_tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+
+        let create_options = bollard::exec::CreateExecOptions {
+            cmd: Some(cmd),
+            attach_stdin: Some(true),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            tty: Some(is_tty),
+            ..Default::default()
+        };
+        let exec = self
+            .docker
+            .create_exec(&self.id, create_options)
+            .await
+            .context("Creating interactive exec instance")?;
+        let start_options = bollard::exec::StartExecOptions {
+            detach: false,
+            tty: is_tty,
+            ..Default::default()
+        };
+        let res = self
+            .docker
+            .start_exec(&exec.id, Some(start_options))
+            .await
+            .context("Starting interactive exec instance")?;
+
+        let (mut output, mut input) = match res {
+            bollard::exec::StartExecResults::Attached { output, input } => (output, input),
+            bollard::exec::StartExecResults::Detached => {
+                return Err(anyhow!(
+                    "Exec instance started detached when attached was expected"
+                ));
+            }
+        };
+
+        let raw_guard = if is_tty {
+            Some(RawModeGuard::enter().context("Enabling raw terminal mode")?)
+        } else {
+            None
+        };
+
+        let resize_task = if is_tty {
+            if let Ok(ws) = rustix::termios::tcgetwinsize(std::io::stdin()) {
+                let _ = self
+                    .docker
+                    .resize_exec(
+                        &exec.id,
+                        bollard::exec::ResizeExecOptions {
+                            height: ws.ws_row,
+                            width: ws.ws_col,
+                        },
+                    )
+                    .await;
+            }
+
+            #[cfg(unix)]
+            {
+                let docker = self.docker.clone();
+                let exec_id = exec.id.clone();
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())
+                    .ok()
+                    .map(|mut sigwinch| {
+                        tokio::spawn(async move {
+                            while sigwinch.recv().await.is_some() {
+                                if let Ok(ws) = rustix::termios::tcgetwinsize(std::io::stdin()) {
+                                    let _ = docker
+                                        .resize_exec(
+                                            &exec_id,
+                                            bollard::exec::ResizeExecOptions {
+                                                height: ws.ws_row,
+                                                width: ws.ws_col,
+                                            },
+                                        )
+                                        .await;
+                                }
+                            }
+                        })
+                    })
+            }
+            #[cfg(not(unix))]
+            {
+                None
+            }
+        } else {
+            None
+        };
+
+        let stdin_task = tokio::spawn(async move {
+            let mut stdin = tokio::io::stdin();
+            let mut buf = [0u8; 1024];
+            loop {
+                match stdin.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if input.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                        if input.flush().await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let mut stdout = tokio::io::stdout();
+        let mut stderr = tokio::io::stderr();
+        let mut stream_err = None;
+
+        while let Some(chunk) = output.next().await {
+            match chunk {
+                Ok(bollard::container::LogOutput::StdErr { message }) => {
+                    if let Err(e) = stderr.write_all(&message).await {
+                        stream_err = Some(Error::from(e));
+                        break;
+                    }
+                    let _ = stderr.flush().await;
+                }
+                Ok(bollard::container::LogOutput::StdOut { message })
+                | Ok(bollard::container::LogOutput::Console { message }) => {
+                    if let Err(e) = stdout.write_all(&message).await {
+                        stream_err = Some(Error::from(e));
+                        break;
+                    }
+                    let _ = stdout.flush().await;
+                }
+                Ok(bollard::container::LogOutput::StdIn { .. }) => {}
+                Err(e) => {
+                    stream_err = Some(Error::from(e));
+                    break;
+                }
+            }
+        }
+
+        stdin_task.abort();
+        if let Some(task) = resize_task {
+            task.abort();
+        }
+        drop(raw_guard);
+
+        match stream_err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+}
+
+struct RawModeGuard {
+    original: rustix::termios::Termios,
+}
+
+impl RawModeGuard {
+    fn enter() -> Result<Self> {
+        let stdin = std::io::stdin();
+        let original = rustix::termios::tcgetattr(&stdin)?;
+        let mut raw = original.clone();
+        raw.make_raw();
+        rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &raw)?;
+        Ok(Self { original })
+    }
+}
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        let stdin = std::io::stdin();
+        let _ = rustix::termios::tcsetattr(
+            &stdin,
+            rustix::termios::OptionalActions::Now,
+            &self.original,
+        );
     }
 }
 

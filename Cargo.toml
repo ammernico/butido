@@ -62,6 +62,7 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "stream"] }
 resiter = "0.5"
 rlimit = "0.11"
+rustix = { version = "1", features = ["termios"] }
 rustversion = "1"
 semver = "1"
 serde = "1"
@@ -70,7 +71,7 @@ sha1 = "0.11"
 sha2 = "0.11"
 syntect = "5"
 tar = "0.4"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "process", "io-util", "signal", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "process", "io-std", "io-util", "signal", "time"] }
 tokio-util = "0.7"
 tokio-stream = "0.1"
 toml = "1.0"

@@ -299,6 +299,7 @@ dependencies = [
  "reqwest",
  "resiter",
  "rlimit",
+ "rustix",
  "rustversion",
  "semver",
  "serde",

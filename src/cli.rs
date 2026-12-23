@@ -1199,6 +1199,17 @@ pub fn cli() -> Command {
                     )
                 )
 
+                .subcommand(Command::new("attach")
+                    .about("Start (if needed) and attach interactively to the container")
+                    .arg(Arg::new("commands")
+                        .required(false)
+                        .num_args(1..)
+                        .index(1)
+                        .value_name("CMD")
+                        .help("Command to execute in the container (defaults to /bin/bash)")
+                    )
+                )
+
                 .subcommand(Command::new("inspect")
                     .about("Display details about the container")
                     .long_about("Display details about the container. Do not assume the output format to be stable.")

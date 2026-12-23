@@ -161,7 +161,6 @@ impl std::fmt::Debug for JobHandle {
 impl JobHandle {
     pub async fn run(mut self) -> Result<Result<Vec<ArtifactPath>>> {
         let (log_sender, log_receiver) = tokio::sync::mpsc::unbounded_channel::<LogItem>();
-        let endpoint_uri = self.endpoint.uri().clone();
         let endpoint_name = self.endpoint.name().clone();
         let endpoint =
             dbmodels::Endpoint::create_or_fetch(&mut self.db.get().unwrap(), self.endpoint.name())?;
@@ -194,7 +193,7 @@ impl JobHandle {
                     &job_id,
                     &package.name,
                     &package.version,
-                    &endpoint_uri,
+                    &endpoint_name,
                     &container_id,
                 )
             })?
@@ -223,7 +222,7 @@ impl JobHandle {
                     &job_id,
                     &package.name,
                     &package.version,
-                    &endpoint_uri,
+                    &endpoint_name,
                     &container_id,
                 )
             })?;
@@ -262,7 +261,7 @@ impl JobHandle {
                     &job.uuid,
                     &package.name,
                     &package.version,
-                    &endpoint_uri,
+                    &endpoint_name,
                     &container_id,
                 )
             })?;
@@ -276,7 +275,7 @@ impl JobHandle {
                     &job.uuid,
                     &package.name,
                     &package.version,
-                    &endpoint_uri,
+                    &endpoint_name,
                     &container_id,
                 )
             });
@@ -309,7 +308,7 @@ impl JobHandle {
         job_id: &Uuid,
         package_name: &str,
         package_version: &str,
-        endpoint_uri: &str,
+        endpoint_name: &crate::config::EndpointName,
         container_id: &str,
     ) -> Error {
         anyhow!(indoc::formatdoc!(
@@ -317,9 +316,9 @@ impl JobHandle {
 
             {job_id}
 
-        To debug, connect to Docker using:
+        To debug, attach to the container using:
 
-            {docker_connect_string}
+            {attach_command}
 
         or, to use butido to show the log of the job, run:
 
@@ -328,8 +327,8 @@ impl JobHandle {
             job_id = job_id.to_string().red(),
             package_name = package_name.to_string().red(),
             package_version = package_version.to_string().red(),
-            docker_connect_string =
-                format!("docker --host {endpoint_uri} exec -it {container_id} /bin/bash")
+            attach_command =
+                format!("butido endpoint {endpoint_name} container {container_id} attach")
                     .yellow()
                     .bold(),
         ))

@@ -115,6 +115,7 @@ pub async fn container(
                 Ok(())
             }
         }
+        Some(("attach", matches)) => attach(matches, container).await,
         Some(("inspect", _)) => inspect(container).await,
         Some((other, _)) => Err(anyhow!("Unknown subcommand: {other}")),
         None => Err(anyhow!("No subcommand")),
@@ -178,6 +179,14 @@ async fn exec(matches: &ArgMatches, container: Container<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+async fn attach(matches: &ArgMatches, container: Container<'_>) -> Result<()> {
+    let commands = matches
+        .get_many::<String>("commands")
+        .map(|vals| vals.cloned().collect::<Vec<String>>());
+
+    container.attach(commands).await
 }
 
 // Print inspect details about the container
