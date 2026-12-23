@@ -10,6 +10,7 @@
 
 //! Implementation of the 'build' subcommand
 
+use std::io::IsTerminal;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -36,7 +37,7 @@ use tracing::{debug, info, trace, warn};
 use uuid::Uuid;
 
 use crate::config::*;
-use crate::db::models::{EnvVar, GitHash, Image, Job, Package, Submit};
+use crate::db::models::{Endpoint as DbEndpoint, EnvVar, GitHash, Image, Job, Package, Submit};
 use crate::filestore::path::StoreRoot;
 use crate::filestore::ReleaseStore;
 use crate::filestore::StagingStore;
@@ -429,6 +430,7 @@ pub async fn build(
     })?;
 
     let mut had_error = false;
+    let mut failed_containers: Vec<(EndpointName, String, String, String)> = vec![];
     for (job_uuid, error) in errors {
         had_error = true;
         for cause in error.chain() {
@@ -438,7 +440,15 @@ pub async fn build(
         let data = schema::jobs::table
             .filter(schema::jobs::dsl::uuid.eq(job_uuid))
             .inner_join(schema::packages::table)
-            .first::<(Job, Package)>(&mut *database_pool.get().unwrap())?;
+            .inner_join(schema::endpoints::table)
+            .first::<(Job, Package, DbEndpoint)>(&mut *database_pool.get().unwrap())?;
+
+        failed_containers.push((
+            EndpointName::from(data.2.name),
+            data.0.container_hash.clone(),
+            data.1.name.clone(),
+            data.1.version.clone(),
+        ));
 
         let number_log_lines = *config.build_error_lines();
         writeln!(
@@ -503,7 +513,63 @@ pub async fn build(
         }
     }
 
+    outlock.flush()?;
+    drop(outlock);
+
     if had_error {
+        if !failed_containers.is_empty()
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+        {
+            let selected = if failed_containers.len() == 1 {
+                let (_, _, pkg_name, pkg_version) = &failed_containers[0];
+                let prompt = format!("Attach to failed container for {pkg_name} {pkg_version}?");
+                if dialoguer::Confirm::new()
+                    .with_prompt(prompt)
+                    .default(false)
+                    .interact()?
+                {
+                    Some(&failed_containers[0])
+                } else {
+                    None
+                }
+            } else {
+                let mut items = vec!["Exit without attaching".to_string()];
+                items.extend(failed_containers.iter().map(|(ep, cid, name, version)| {
+                    let short_id: String = cid.chars().take(7).collect();
+                    format!("{name} {version} ({short_id} on {ep})")
+                }));
+                let selection = dialoguer::Select::new()
+                    .with_prompt("Attach to a failed container?")
+                    .items(&items)
+                    .default(0)
+                    .interact()?;
+                if selection > 0 {
+                    Some(&failed_containers[selection - 1])
+                } else {
+                    None
+                }
+            };
+
+            if let Some((endpoint_name, container_id, _, _)) = selected {
+                let endpoints = crate::commands::endpoint::connect_to_endpoints(
+                    config,
+                    std::slice::from_ref(endpoint_name),
+                )
+                .await?;
+                if let Some(ep) = endpoints.first()
+                    && let Some(container) = ep.get_container_by_id(container_id).await?
+                {
+                    container.attach(None).await?;
+                } else {
+                    warn!(
+                        "Could not find container {} on endpoint {}",
+                        container_id, endpoint_name
+                    );
+                }
+            }
+        }
+
         Err(anyhow!("One or multiple errors during build"))
     } else {
         Ok(())
