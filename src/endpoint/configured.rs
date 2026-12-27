@@ -820,6 +820,34 @@ impl<'a> PreparedContainer<'a> {
     }
 }
 
+/// Build the command used to execute a packaging script inside a container.
+///
+/// The interpreter is taken from the script's shebang line, so packaging
+/// scripts are not limited to bash (see `doc/scripting.md`). The script is
+/// copied into the container with mode 644, so it cannot be executed
+/// directly and the interpreter has to be invoked explicitly. Scripts
+/// without a shebang fall back to bash, as before.
+fn script_command(script: &Script) -> Vec<String> {
+    let interpreter = script
+        .as_ref()
+        .lines()
+        .next()
+        .and_then(|first_line| first_line.trim().strip_prefix("#!"))
+        .map(|shebang| {
+            shebang
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        })
+        .filter(|parts| !parts.is_empty())
+        .unwrap_or_else(|| vec!["/bin/bash".to_owned()]);
+
+    interpreter
+        .into_iter()
+        .chain(std::iter::once(crate::consts::SCRIPT_PATH.to_owned()))
+        .collect()
+}
+
 pub struct StartedContainer<'a> {
     endpoint: &'a Endpoint,
     script: Script,
@@ -831,8 +859,9 @@ impl<'a> StartedContainer<'a> {
         self,
         logsink: UnboundedSender<LogItem>,
     ) -> Result<ExecutedContainer<'a>> {
+        let command = script_command(&self.script);
         let exec_opts = ExecContainerOptions::builder()
-            .cmd(vec!["/bin/bash", "/script"])
+            .cmd(command.iter().map(String::as_str).collect())
             .attach_stderr(true)
             .attach_stdout(true)
             .build();
@@ -1009,5 +1038,47 @@ pub struct FinalizedContainer {
 impl FinalizedContainer {
     pub fn unpack(self) -> (Vec<ArtifactPath>, Result<()>) {
         (self.artifacts, self.exit_info)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script_command;
+    use crate::package::Script;
+
+    #[test]
+    fn bash_shebang() {
+        let script = Script::from("#!/bin/bash\necho hello\n".to_owned());
+        assert_eq!(script_command(&script), vec!["/bin/bash", "/script"]);
+    }
+
+    #[test]
+    fn python_shebang_via_env() {
+        let script = Script::from("#!/usr/bin/env python3\nprint('hello')\n".to_owned());
+        assert_eq!(
+            script_command(&script),
+            vec!["/usr/bin/env", "python3", "/script"]
+        );
+    }
+
+    #[test]
+    fn shebang_with_arguments() {
+        let script = Script::from("#!/usr/bin/env -S python3 -u\nprint('hello')\n".to_owned());
+        assert_eq!(
+            script_command(&script),
+            vec!["/usr/bin/env", "-S", "python3", "-u", "/script"]
+        );
+    }
+
+    #[test]
+    fn missing_shebang_falls_back_to_bash() {
+        let script = Script::from("echo hello\n".to_owned());
+        assert_eq!(script_command(&script), vec!["/bin/bash", "/script"]);
+    }
+
+    #[test]
+    fn empty_shebang_falls_back_to_bash() {
+        let script = Script::from("#!\necho hello\n".to_owned());
+        assert_eq!(script_command(&script), vec!["/bin/bash", "/script"]);
     }
 }
