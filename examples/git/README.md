@@ -30,9 +30,6 @@ values. The build logic does not change.
 
 ## Prerequisites
 
-* A butido build that executes the configured shebang
-  (`#!/usr/bin/env python3` in `config.toml`) instead of always running the
-  script with bash.
 * A build image with a C toolchain, Python 3.10+, and git's build
   dependencies. The included `Dockerfile` builds one:
 
