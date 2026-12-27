@@ -1,0 +1,65 @@
+# Root package definition: defaults and the phases every package shares.
+# Package directories override a phase only when they need to.
+
+version_is_semver = false
+patches = []
+
+[dependencies]
+build = []
+runtime = []
+
+[sources.src]
+hash.type = "sha256"
+
+[phases]
+
+# Prelude + unpack + patch. Because butido concatenates all phases into one
+# script, the helpers defined here are available to every later phase.
+prepare.script = '''
+    import os
+    import subprocess
+    import sys
+    import tarfile
+    from pathlib import Path
+
+    NAME = "{{this.name}}"
+    VERSION = "{{this.version}}"
+    PATCHES = [{{#each this.patches}}"{{this}}", {{/each}}]
+    BUILD_DIR = Path("/build")
+    STAGE_DIR = Path("/stage")
+    OUTPUTS_DIR = Path("/outputs")
+
+    def phase(name):
+        print(f"#BUTIDO:PHASE:{name}", flush=True)
+
+    def run(*args, **kwargs):
+        print("+", " ".join(map(str, args)), flush=True)
+        subprocess.run([str(a) for a in args], check=True, **kwargs)
+
+    def _report_failure(exc_type, exc, tb):
+        message = (str(exc).splitlines() or [exc_type.__name__])[0]
+        print(f"#BUTIDO:STATE:ERR:{message}", flush=True)
+        sys.__excepthook__(exc_type, exc, tb)
+
+    sys.excepthook = _report_failure
+
+    phase("prepare")
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    with tarfile.open("/inputs/src.source") as tar:
+        tar.extractall(BUILD_DIR, filter="data")
+    # The tarball contains a single top-level directory; build inside it.
+    (source_dir,) = [p for p in BUILD_DIR.iterdir() if p.is_dir()]
+    os.chdir(source_dir)
+    for patch in PATCHES:
+        run("patch", "-p1", "-i", f"/patches/{patch}")
+'''
+
+# Package whatever the build phase installed into /stage.
+package.script = '''
+    phase("package")
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    artifact = OUTPUTS_DIR / f"{NAME}-{VERSION}.pkg"
+    with tarfile.open(artifact, "w:gz") as tar:
+        tar.add(STAGE_DIR, arcname=".")
+    print(f"#BUTIDO:STATE:OK", flush=True)
+'''

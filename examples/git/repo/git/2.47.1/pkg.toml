@@ -1,0 +1,8 @@
+# One git version. Adding another version = copy this directory and
+# change these three values.
+
+version = "2.47.1"
+
+[sources.src]
+url = "https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.47.1.tar.xz"
+hash.hash = "f3d8f9bb23ae392374e91cd9d395970dabc5b9c5ee72f39884613cd84a6ed310"

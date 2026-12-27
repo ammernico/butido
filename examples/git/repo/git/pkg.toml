@@ -1,0 +1,35 @@
+# git: the build logic, written once for all versions.
+# A version leaf (e.g. 2.47.1/pkg.toml) only adds version, source URL, hash.
+
+name = "git"
+
+# Free-form metadata the script can match on.
+[meta]
+tls = "openssl"
+
+[phases]
+
+build.script = '''
+    phase("build")
+
+    # Pick configure flags by feature set. This is the kind of decision
+    # that turns into a thicket of if/case in bash.
+    match "{{this.meta.tls}}":
+        case "openssl":
+            tls_flags = ["--with-openssl"]
+        case "gnutls":
+            tls_flags = ["--with-gnutls"]
+        case other:
+            raise ValueError(f"unknown tls backend: {other}")
+
+    run("./configure",
+        "--prefix=/usr/local",
+        "--with-curl",
+        "--with-expat",
+        *tls_flags)
+    run("make", f"-j{os.cpu_count() or 1}", "all")
+    run("make", f"DESTDIR={STAGE_DIR}", "install")
+
+    # Smoke test what we just built.
+    run(STAGE_DIR / "usr/local/bin/git", "--version")
+'''
