@@ -1,0 +1,40 @@
+# Example configuration for building git with butido.
+compatibility = 1
+script_highlight_theme = "Solarized (dark)"
+
+# The packaging scripts in this repository are Python.
+shebang = "#!/usr/bin/env python3"
+
+releases_root  = "/tmp/butido-example-releases"
+release_stores = [ "default" ]
+staging        = "/tmp/butido-example-staging"
+source_cache   = "/tmp/butido-example-sources"
+log_dir        = "/tmp/butido-example-logs"
+
+strict_script_interpolation = true
+
+database_host     = "localhost"
+database_port     = 5432
+database_user     = "pgdev"
+database_password = "password"
+database_name     = "butido"
+
+available_phases = [
+    "prepare",
+    "build",
+    "package",
+]
+
+[docker]
+images = [
+    { name = "butido-example-git:bookworm", short_name = "git-example" },
+]
+
+[docker.endpoints.testhostname]
+uri           = "http://0.0.0.0:8095"
+endpoint_type = "http"
+maxjobs       = 1
+
+[containers]
+check_env_names = true
+allowed_env     = [ ]
