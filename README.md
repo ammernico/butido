@@ -47,6 +47,18 @@ Butido is built and tested with Rust 1.95.0 as MSRV.
 
 ### (Development) Setup
 
+For a quick end-to-end test, there is a docker compose setup that builds
+butido, starts its database, and builds the git example package from
+`./examples/git`:
+
+```bash
+docker compose up --build
+```
+
+Note that this mounts the host's Docker socket into the butido container
+(butido creates the build containers on the host daemon), which is
+root-equivalent access to the host. Testing only.
+
 To set up a development infrastructure or a production infrastructure (using the
 examples from the `./examples/packages` directory):
 

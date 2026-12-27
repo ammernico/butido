@@ -1,0 +1,58 @@
+# Test setup: build butido, start its database, and build the git
+# example package end to end.
+#
+#   docker compose up --build
+#
+# That builds the butido image, the git build image, starts Postgres,
+# runs the database migrations, and builds git 2.47.1 from source with
+# the Python packaging scripts from examples/git. Artifacts land in the
+# butido-data volume under /data/staging.
+#
+# Other butido commands work too, the entrypoint sets everything up
+# first:
+#
+#   docker compose run --rm butido build git --image butido-example-git:bookworm
+#   docker compose run --rm butido --help
+#
+# WARNING: the butido service mounts the host's Docker socket, because
+# butido creates the build containers on the host daemon. Access to the
+# Docker socket is root-equivalent access to the host. Testing only.
+
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: pgdev
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: butido
+    volumes:
+      - butido-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgdev -d butido"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  # Building this service puts the git build image on the host daemon,
+  # where butido can use it for the build containers it creates.
+  git-build-image:
+    build:
+      context: ./examples/git
+    image: butido-example-git:bookworm
+    command: ["/bin/true"]
+
+  butido:
+    build:
+      context: .
+    depends_on:
+      db:
+        condition: service_healthy
+      git-build-image:
+        condition: service_completed_successfully
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - butido-data:/data
+
+volumes:
+  butido-db:
+  butido-data:

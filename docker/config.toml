@@ -1,0 +1,43 @@
+# butido configuration for the docker compose test setup.
+# Same as examples/git/repo/config.toml, but pointing at the compose
+# services: database host "db", the mounted Docker socket as endpoint,
+# and stores on the /data volume.
+compatibility = 1
+script_highlight_theme = "Solarized (dark)"
+
+# The packaging scripts in this repository are Python.
+shebang = "#!/usr/bin/env python3"
+
+releases_root  = "/data/releases"
+release_stores = [ "default" ]
+staging        = "/data/staging"
+source_cache   = "/data/sources"
+log_dir        = "/data/logs"
+
+strict_script_interpolation = true
+
+database_host     = "db"
+database_port     = 5432
+database_user     = "pgdev"
+database_password = "password"
+database_name     = "butido"
+
+available_phases = [
+    "prepare",
+    "build",
+    "package",
+]
+
+[docker]
+images = [
+    { name = "butido-example-git:bookworm", short_name = "git-example" },
+]
+
+[docker.endpoints.local]
+uri           = "/var/run/docker.sock"
+endpoint_type = "socket"
+maxjobs       = 1
+
+[containers]
+check_env_names = true
+allowed_env     = [ ]

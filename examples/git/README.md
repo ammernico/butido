@@ -42,6 +42,16 @@ values. The build logic does not change.
 
 ## Building
 
+The quickest way is the docker compose setup in the repository root, which
+builds butido and this example's build image, starts Postgres, runs the
+database migrations, and builds the package:
+
+```bash
+docker compose up --build
+```
+
+With an existing butido setup, from this example's `repo/` directory:
+
 ```bash
 butido build git --image butido-example-git:bookworm
 ```
